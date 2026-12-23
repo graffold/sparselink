@@ -170,6 +170,63 @@ class TestStabilizeAndTopologies:
         assert iaa(A) > 2.0 * n
         assert np.all(np.real(np.linalg.eigvals(A)) < 0.0)
 
+    def test_high_iaa_smallworld_previously_unstable_seeds(self) -> None:
+        n = 10
+        for topology in ("smallworld", "smallworld_scalefree"):
+            for seed in (28, 32, 98, 120):
+                A = generate_grn(
+                    n,
+                    topology=topology,
+                    sparsity=0.25,
+                    iaa="high",
+                    seed=seed,
+                    use_cvxpy=False,
+                )
+                assert A.shape == (n, n)
+                assert np.all(np.isfinite(A))
+                assert np.all(np.diag(A) < 0.0)
+                assert iaa(A) > 2.0 * n
+                assert np.all(np.real(np.linalg.eigvals(A)) < 0.0)
+
+    def test_high_iaa_stress_all_topologies_and_sizes(self) -> None:
+        topologies = ("random", "scalefree", "smallworld", "smallworld_scalefree")
+        sizes = (10, 50, 100)
+        generated = 0
+        for n in sizes:
+            sparsity = 0.25 if n == 10 else 0.1
+            for topology in topologies:
+                for seed in range(18):
+                    A = generate_grn(
+                        n,
+                        topology=topology,
+                        sparsity=sparsity,
+                        iaa="high",
+                        seed=seed,
+                        sign=bool(seed % 2),
+                        use_cvxpy=False,
+                    )
+                    generated += 1
+                    assert A.shape == (n, n)
+                    assert np.all(np.isfinite(A))
+                    assert np.all(np.diag(A) < 0.0)
+                    assert iaa(A) > 2.0 * n
+                    assert np.all(np.real(np.linalg.eigvals(A)) < 0.0)
+                    if seed % 2:
+                        raw = generate_topology(
+                            n, topology=topology, sparsity=sparsity, seed=seed
+                        )
+                        np.fill_diagonal(raw, -1.0)
+                        signed = stabilize(
+                            raw, iaa="high", sign=True, seed=seed, use_cvxpy=False
+                        )
+                        off = ~np.eye(n, dtype=bool)
+                        mask = (np.abs(raw) > 0.0) & off
+                        if np.any(mask):
+                            assert np.all(np.sign(signed[mask]) == np.sign(raw[mask]))
+                        assert np.all(np.isfinite(signed))
+                        assert np.all(np.real(np.linalg.eigvals(signed)) < 0.0)
+        assert generated >= 200
+
     def test_heterogeneous_negative_diagonals(self) -> None:
         A = generate_grn(12, topology="smallworld", sparsity=0.3, iaa="low", seed=8)
         diag = np.diag(A)
@@ -355,8 +412,7 @@ class TestErrorAndEdgePaths:
             perturbation_design(3, P=np.ones((2, 2)))
         with pytest.raises(ValueError):
             perturbation_design(3, replicates=0)
-        rng = np.random.default_rng(0)
-        A = generate_topology(5, seed=rng)
+        A = generate_topology(5, seed=0)
         assert A.shape == (5, 5)
 
     def test_topology_and_stabilize_validation(self) -> None:
