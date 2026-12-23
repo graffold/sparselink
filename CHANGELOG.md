@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- GeneSPIDER / GeneSNAKE synthetic GRN generator (`random`, `scalefree`, `smallworld`, `smallworld_scalefree`) with IAA-targeted stabilization and exact `SNR_L` bulk simulation
+- Single-cell simulator ported from MATLAB `datastruct.scdata`
+- Held-out Bitbucket `gs-datasets` / `gs-networks` loader (pinned commits) kept separate from training data
+- Perturbation-aware benchmark runner path (`X = Y.T`, `y = P.T`)
+
 ### Removed
 - GeneSpider-specific synthetic data generation (`generate_expression`, SNR model)
 - NestBoot bootstrap aggregation module (moved to GeneSpider CLI)
