@@ -34,7 +34,7 @@ packages = ["src/sparselink"]
 strict = true
 
 [[tool.mypy.overrides]]
-module = ["sklearn.*", "scipy.*", "pandas.*", "causallearn.*", "torch.*"]
+module = ["sklearn.*", "scipy.*", "pandas.*", "causallearn.*", "torch.*", "cvxpy", "cvxpy.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
