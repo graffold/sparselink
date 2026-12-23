@@ -116,7 +116,7 @@ class TestCurriculum:
         seen_mode: set[str] = set()
         seen_n: set[int] = set()
         for mode in ("bulk", "single-cell", "mixed"):
-            sampler = SyntheticCurriculum(mode=mode, seed=11, curriculum=False)  # type: ignore[arg-type]
+            sampler = SyntheticCurriculum(mode=mode, seed=11, curriculum=False)
             for _ in range(24):
                 ex = sampler.sample()
                 seen_topo.add(ex.topology)
@@ -154,6 +154,58 @@ class TestCurriculum:
     def test_invalid_mode(self) -> None:
         with pytest.raises(ValueError):
             SyntheticCurriculum(mode="heldout", seed=0)  # type: ignore[arg-type]
+
+    def test_sample_retries_transient_generate_grn_error(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        calls = {"n": 0}
+
+        def flaky_generate(
+            n_nodes: int,
+            topology: str = "random",
+            sparsity: float = 0.2,
+            iaa: str = "low",
+            seed: int | None = None,
+            **kwargs: object,
+        ) -> np.ndarray:
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("high-IAA stabilization failed")
+            return generate_grn(
+                n_nodes,
+                topology=topology,
+                sparsity=sparsity,
+                iaa=iaa,
+                seed=seed,
+            )
+
+        monkeypatch.setattr("sparselink.mlx_train.generate_grn", flaky_generate)
+        sampler = SyntheticCurriculum(mode="bulk", seed=3, curriculum=False)
+        example = sampler.sample()
+        assert calls["n"] >= 2
+        assert example.A.shape == (example.n_nodes, example.n_nodes)
+        assert np.all(np.isfinite(example.A))
+        assert np.all(np.isfinite(example.X))
+        assert sampler.step == 1
+
+    def test_sample_raises_after_bounded_retries(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def always_fail(
+            n_nodes: int,
+            topology: str = "random",
+            sparsity: float = 0.2,
+            iaa: str = "low",
+            seed: int | None = None,
+            **kwargs: object,
+        ) -> np.ndarray:
+            raise RuntimeError("high-IAA stabilization failed")
+
+        monkeypatch.setattr("sparselink.mlx_train.generate_grn", always_fail)
+        sampler = SyntheticCurriculum(mode="bulk", seed=4, curriculum=False)
+        with pytest.raises(RuntimeError, match="20 attempts"):
+            sampler.sample()
+        assert sampler.step == 0
 
 
 class TestRegistryAndCli:
@@ -336,6 +388,25 @@ class TestMlxModel:
         )
         assert {r["method"] for r in rows} == {"neural_grn", "lsco"}
         assert all(np.isfinite(r["auroc"]) for r in rows)
+        assert (ckpt / "weights.safetensors").exists()
+        assert (ckpt / "config.json").exists()
+
+    def test_checkpoint_saved_without_validation(self, tmp_path: Path) -> None:
+        from sparselink.mlx_train import train_grn
+
+        ckpt = train_grn(
+            mode="bulk",
+            steps=1,
+            checkpoint_dir=tmp_path / "ckpt_noval",
+            seed=1,
+            val_every=0,
+            d_model=16,
+            n_layers=1,
+            n_heads=4,
+            curriculum=False,
+        )
+        assert (ckpt / "weights.safetensors").exists()
+        assert (ckpt / "config.json").exists()
 
     def test_model_and_checkpoint_errors(self, tmp_path: Path) -> None:
         from sparselink.methods.neural_grn import (

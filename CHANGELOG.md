@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- High-IAA NumPy stabilization now restores Hurwitz stability after diagonal IAA stretching and redraws infeasible topologies, so `generate_grn(..., iaa="high")` no longer raises on some small-world draws when `cvxpy` is absent
+- `train-grn` retries rare unstable/non-finite synthetic draws and writes `weights.safetensors` / `config.json` at validation intervals and on completion
+
 ### Added
 - Optional `sparselink[mlx]` extra and MLX neural GRN inferer (`neural_grn`) with permutation-equivariant features and axial-attention refinement
 - `train-grn` / `eval-grn` CLIs for local Apple Silicon training on synthetic GeneSPIDER + `scdata` and zero-shot held-out `SNR10` evaluation

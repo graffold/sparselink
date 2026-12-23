@@ -374,8 +374,55 @@ def _heterogeneous_diagonal(
     return diag
 
 
+def _max_real_eig(A: npt.NDArray[np.floating]) -> float:
+    vals = np.linalg.eigvals(np.asarray(A, dtype=float))
+    if not np.all(np.isfinite(vals)):
+        return float("inf")
+    return float(np.max(np.real(vals)))
+
+
 def _is_stable(A: npt.NDArray[np.floating]) -> bool:
-    return bool(np.all(np.real(np.linalg.eigvals(A)) < -1e-10))
+    return _max_real_eig(A) < -1e-10
+
+
+def _hurwitz_shift(
+    A: npt.NDArray[np.floating],
+    margin: float = 1e-3,
+) -> npt.NDArray[np.floating]:
+    """Shift the diagonal more negative until the matrix is Hurwitz."""
+    M = np.array(A, dtype=float, copy=True)
+    for _ in range(6):
+        re = _max_real_eig(M)
+        if not np.isfinite(re):
+            return M
+        if re < -1e-10:
+            np.fill_diagonal(M, np.minimum(np.diag(M), -1e-8))
+            return M
+        np.fill_diagonal(M, np.diag(M) - (re + margin))
+    np.fill_diagonal(M, np.minimum(np.diag(M), -1e-8))
+    return M
+
+
+def _usable_grn(A: npt.NDArray[np.floating], iaa_level: IAALevel | str) -> bool:
+    """Return True when ``A`` is finite and Hurwitz; high IAA also needs cond > 2N."""
+    M = np.asarray(A, dtype=float)
+    if M.ndim != 2 or M.shape[0] != M.shape[1] or M.shape[0] < 2:
+        return False
+    if not np.all(np.isfinite(M)):
+        return False
+    if not np.all(np.diag(M) < 0.0):
+        return False
+    if not _is_stable(M):
+        return False
+    cond = float(np.linalg.cond(M))
+    if not np.isfinite(cond):
+        return False
+    n = M.shape[0]
+    if iaa_level == "high":
+        return bool(cond > 2.0 * n)
+    if iaa_level == "low":
+        return True
+    return False
 
 
 def _stabilize_numpy(
@@ -394,22 +441,39 @@ def _stabilize_numpy(
         off0 = 10.0 * off0  # MATLAB high-IAA scaling
         best: npt.NDArray[np.floating] | None = None
         best_cond = -1.0
-        for scale in np.geomspace(0.5, 30.0, 40):
-            off = off0 * float(scale)
-            if keep_sign:
-                off = np.abs(off) * signs
-            diag = _heterogeneous_diagonal(off, rng, spread=1.0)
-            order = np.argsort(np.abs(diag))
-            diag[order[0]] *= 0.08
-            diag[order[-1]] *= 1.8
-            M = off.copy()
-            np.fill_diagonal(M, diag)
-            cond = float(np.linalg.cond(M))
-            if _is_stable(M) and cond > best_cond:
-                best, best_cond = M, cond
-            if _is_stable(M) and cond > 2.0 * n:
-                return np.asarray(M, dtype=float)
-        if best is None:
+        target = 2.0 * n
+        shrinks = (1.0, 0.45, 0.2, 0.08, 0.03)
+        for _restart in range(4):
+            for scale in np.geomspace(0.35, 80.0, 36):
+                off = off0 * float(scale)
+                if keep_sign:
+                    off = np.abs(off) * signs
+                base_diag = _heterogeneous_diagonal(off, rng, spread=1.0)
+                order = np.argsort(np.abs(base_diag))
+                for shrink in shrinks:
+                    diag = np.array(base_diag, dtype=float, copy=True)
+                    diag[order[0]] *= float(shrink)
+                    diag[order[-1]] *= 1.8
+                    diag = np.minimum(diag, -1e-6)
+                    M = off.copy()
+                    np.fill_diagonal(M, diag)
+                    if not np.all(np.isfinite(M)):
+                        continue
+                    if not _is_stable(M):
+                        # Diagonal IAA stretching can break Gershgorin
+                        # dominance; recover Hurwitz without touching
+                        # off-diagonal sparsity or signs.
+                        M = _hurwitz_shift(M)
+                    if not _is_stable(M) or not np.all(np.isfinite(M)):
+                        continue
+                    cond = float(np.linalg.cond(M))
+                    if not np.isfinite(cond):
+                        continue
+                    if cond > best_cond:
+                        best, best_cond = np.asarray(M, dtype=float), cond
+                    if cond > target:
+                        return np.asarray(M, dtype=float)
+        if best is None or best_cond <= target:
             raise RuntimeError("high-IAA stabilization failed")
         return np.asarray(best, dtype=float)
 
@@ -426,10 +490,18 @@ def _stabilize_numpy(
             diag = mu + 0.35 * (diag - mu)
         M = off.copy()
         np.fill_diagonal(M, diag)
+        if not np.all(np.isfinite(M)):
+            continue
+        if not _is_stable(M):
+            M = _hurwitz_shift(M)
+        if not _is_stable(M) or not np.all(np.isfinite(M)):
+            continue
         cond = float(np.linalg.cond(M))
-        if _is_stable(M) and cond < best_low_cond:
+        if not np.isfinite(cond):
+            continue
+        if cond < best_low_cond:
             best_low, best_low_cond = M, cond
-        if _is_stable(M) and cond < n / 2.0:
+        if cond < n / 2.0:
             return np.asarray(M, dtype=float)
     if best_low is None:
         raise RuntimeError("low-IAA stabilization failed")
@@ -532,18 +604,45 @@ def generate_grn(
     use_cvxpy: bool = False,
 ) -> npt.NDArray[np.floating]:
     """Generate a stable GeneSPIDER-style GRN with negative diagonal."""
-    A = generate_topology(
-        n_nodes,
-        topology=topology,
-        sparsity=sparsity,
-        seed=seed,
-        alpha=alpha,
-        pasign=pasign,
-        scalefree_style=scalefree_style,
-    )
-    # MATLAB generators place negative self-loops before stabilize.
-    np.fill_diagonal(A, -1.0)
-    return stabilize(A, iaa=iaa, sign=sign, seed=seed, use_cvxpy=use_cvxpy)
+    if iaa not in {"low", "high"}:
+        raise ValueError("iaa must be 'low' or 'high'")
+    rng = np.random.default_rng(seed)
+    last_error: Exception | None = None
+    for attempt in range(16):
+        if attempt == 0 and not isinstance(seed, np.random.Generator):
+            draw_seed: int | None = seed
+        else:
+            draw_seed = int(rng.integers(0, 2**31 - 1))
+        A = generate_topology(
+            n_nodes,
+            topology=topology,
+            sparsity=sparsity,
+            seed=draw_seed,
+            alpha=alpha,
+            pasign=pasign,
+            scalefree_style=scalefree_style,
+        )
+        # MATLAB generators place negative self-loops before stabilize.
+        np.fill_diagonal(A, -1.0)
+        try:
+            stable = stabilize(
+                A, iaa=iaa, sign=sign, seed=draw_seed, use_cvxpy=use_cvxpy
+            )
+        except RuntimeError as exc:
+            last_error = exc
+            continue
+        if _usable_grn(stable, iaa):
+            if sign:
+                off = ~np.eye(n_nodes, dtype=bool)
+                mask = (np.abs(A) > 0.0) & off
+                if not np.all(np.sign(stable[mask]) == np.sign(A[mask])):
+                    last_error = RuntimeError("sign-preserving stabilization failed")
+                    continue
+            return stable
+        last_error = RuntimeError("stabilized GRN failed stability/IAA/finite checks")
+    raise RuntimeError(
+        "generate_grn failed to produce a stable finite GRN after 16 draws"
+    ) from last_error
 
 
 def simulate_bulk(

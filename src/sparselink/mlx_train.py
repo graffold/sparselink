@@ -118,49 +118,75 @@ class SyntheticCurriculum:
         return "single-cell" if self.rng.random() < 0.5 else "bulk"
 
     def sample(self, *, validation: bool = False) -> SyntheticExample:
-        sizes = (10, 50) if validation else _sizes_for_step(self.step, self.curriculum)
-        n_nodes = int(self.rng.choice(sizes))
-        topology = str(self.rng.choice(TOPOLOGIES))
-        iaa = str(self.rng.choice(IAA_LEVELS))
-        snr = VAL_SNR_L if validation else sample_snr_l(self.rng)
-        example_seed = int(self.rng.integers(0, 2**31 - 1))
-        mode = self._choose_mode()
-        sparsity = _sparsity_for_n(n_nodes, self.rng)
-        A = generate_grn(
-            n_nodes,
-            topology=topology,
-            sparsity=sparsity,
-            iaa=iaa,
-            seed=example_seed,
-        )
-        if mode == "single-cell":
-            sc = simulate_single_cell(
-                A,
-                snr=max(snr, SNR_L_MIN),
-                snrc=max(snr, SNR_L_MIN),
-                raw_counts=False,
-                replicates=3,
+        last_error: Exception | None = None
+        for _attempt in range(20):
+            sizes = (
+                (10, 50) if validation else _sizes_for_step(self.step, self.curriculum)
+            )
+            n_nodes = int(self.rng.choice(sizes))
+            topology = str(self.rng.choice(TOPOLOGIES))
+            iaa = str(self.rng.choice(IAA_LEVELS))
+            snr = VAL_SNR_L if validation else sample_snr_l(self.rng)
+            example_seed = int(self.rng.integers(0, 2**31 - 1))
+            mode = self._choose_mode()
+            sparsity = _sparsity_for_n(n_nodes, self.rng)
+            try:
+                A = generate_grn(
+                    n_nodes,
+                    topology=topology,
+                    sparsity=sparsity,
+                    iaa=iaa,
+                    seed=example_seed,
+                )
+                if mode == "single-cell":
+                    sc = simulate_single_cell(
+                        A,
+                        snr=max(snr, SNR_L_MIN),
+                        snrc=max(snr, SNR_L_MIN),
+                        raw_counts=False,
+                        replicates=3,
+                        seed=example_seed,
+                    )
+                    X = np.asarray(sc.Y.T, dtype=np.float64)
+                    y = np.asarray(sc.P.T, dtype=np.float64)
+                else:
+                    bulk = simulate_bulk(
+                        A, snr_l_target=snr, replicates=3, seed=example_seed
+                    )
+                    X = np.asarray(bulk.Y.T, dtype=np.float64)
+                    y = np.asarray(bulk.P.T, dtype=np.float64)
+            except (
+                RuntimeError,
+                ValueError,
+                FloatingPointError,
+                np.linalg.LinAlgError,
+            ) as exc:
+                last_error = exc
+                continue
+            A_arr = np.asarray(A, dtype=np.float64)
+            if not (
+                np.all(np.isfinite(A_arr))
+                and np.all(np.isfinite(X))
+                and np.all(np.isfinite(y))
+            ):
+                last_error = RuntimeError("non-finite synthetic draw")
+                continue
+            if not validation:
+                self.step += 1
+            return SyntheticExample(
+                X=X,
+                y=y,
+                A=A_arr,
+                n_nodes=n_nodes,
+                topology=topology,
+                iaa=iaa,
+                snr_l=snr,
+                mode=mode,
                 seed=example_seed,
             )
-            X = np.asarray(sc.Y.T, dtype=np.float64)
-            y = np.asarray(sc.P.T, dtype=np.float64)
-        else:
-            bulk = simulate_bulk(A, snr_l_target=snr, replicates=3, seed=example_seed)
-            X = np.asarray(bulk.Y.T, dtype=np.float64)
-            y = np.asarray(bulk.P.T, dtype=np.float64)
-        if not validation:
-            self.step += 1
-        return SyntheticExample(
-            X=X,
-            y=y,
-            A=np.asarray(A, dtype=np.float64),
-            n_nodes=n_nodes,
-            topology=topology,
-            iaa=iaa,
-            snr_l=snr,
-            mode=mode,
-            seed=example_seed,
-        )
+        raise RuntimeError(
+            "failed to draw a stable finite synthetic network after 20 attempts"
+        ) from last_error
 
     def stream(self) -> Iterator[SyntheticExample]:
         while True:
@@ -366,32 +392,51 @@ def train_grn(
         metrics_path.unlink()
 
     last_loss = 0.0
-    for step in range(1, steps + 1):
-        example = sampler.sample()
-        last_loss = train_one_step(
-            model, optimizer, example, max_grad_norm=max_grad_norm
-        )
-        record: dict[str, Any] = {
-            "step": step,
-            "loss": last_loss,
-            "n_nodes": example.n_nodes,
-            "topology": example.topology,
-            "iaa": example.iaa,
-            "snr_l": example.snr_l,
-            "mode": example.mode,
-        }
-        if val_every > 0 and (step % val_every == 0 or step == steps):
-            record.update(
-                validate_synthetic(model, n_examples=4, seed=seed + 17_000 + step)
+    best_val_auroc = float("-inf")
+    checkpoint_saved = False
+
+    def _checkpoint_exists() -> bool:
+        return (out / "weights.safetensors").exists() and (out / "config.json").exists()
+
+    def _save_checkpoint(metrics: dict[str, Any] | None = None) -> None:
+        nonlocal checkpoint_saved
+        save_neural_grn_checkpoint(model, out, config, metrics=metrics)
+        checkpoint_saved = True
+
+    try:
+        for step in range(1, steps + 1):
+            example = sampler.sample()
+            last_loss = train_one_step(
+                model, optimizer, example, max_grad_norm=max_grad_norm
             )
-            print(
-                f"step {step}/{steps}  loss={last_loss:.4f}  "
-                f"val_auroc={record['val_auroc']:.3f}  val_aupr={record['val_aupr']:.3f}"
-            )
-        elif step == 1 or step % 20 == 0:
-            print(f"step {step}/{steps}  loss={last_loss:.4f}")
-        with metrics_path.open("a") as handle:
-            handle.write(json.dumps(record) + "\n")
+            record: dict[str, Any] = {
+                "step": step,
+                "loss": last_loss,
+                "n_nodes": example.n_nodes,
+                "topology": example.topology,
+                "iaa": example.iaa,
+                "snr_l": example.snr_l,
+                "mode": example.mode,
+            }
+            if val_every > 0 and (step % val_every == 0 or step == steps):
+                record.update(
+                    validate_synthetic(model, n_examples=4, seed=seed + 17_000 + step)
+                )
+                val_auroc = float(record["val_auroc"])
+                if val_auroc >= best_val_auroc or not checkpoint_saved:
+                    best_val_auroc = max(best_val_auroc, val_auroc)
+                    _save_checkpoint()
+                print(
+                    f"step {step}/{steps}  loss={last_loss:.4f}  "
+                    f"val_auroc={record['val_auroc']:.3f}  val_aupr={record['val_aupr']:.3f}"
+                )
+            elif step == 1 or step % 20 == 0:
+                print(f"step {step}/{steps}  loss={last_loss:.4f}")
+            with metrics_path.open("a") as handle:
+                handle.write(json.dumps(record) + "\n")
+    finally:
+        if not checkpoint_saved or not _checkpoint_exists():
+            _save_checkpoint()
 
     save_neural_grn_checkpoint(
         model, out, config, metrics={"final_loss": last_loss, "steps": steps}
