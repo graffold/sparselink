@@ -249,6 +249,7 @@ def _cmd_methods(args: argparse.Namespace) -> None:
         "transfer_entropy": "causal (time-series)",
         "pc": "constraint-based", "fci": "constraint-based",
         "notears": "continuous optimization", "dag_gnn": "deep learning",
+        "neural_grn": "deep learning (MLX)",
         "bdeu": "bayesian", "bge": "bayesian",
     }
     for m in sorted(list_methods()):
@@ -497,6 +498,35 @@ def main() -> None:
     # status
     subs.add_parser("status", help="Show system status")
 
+    # neural GRN training / held-out eval (Apple Silicon MLX)
+    tp = subs.add_parser("train-grn", help="Train MLX neural GRN on synthetic GeneSPIDER/scdata")
+    tp.add_argument("--mode", choices=["bulk", "single-cell", "mixed"], default="mixed")
+    tp.add_argument("--steps", type=int, default=2000)
+    tp.add_argument("--checkpoint-dir", default="checkpoints/neural_grn")
+    tp.add_argument("--seed", type=int, default=0)
+    tp.add_argument("--lr", type=float, default=3e-4)
+    tp.add_argument("--weight-decay", type=float, default=0.01)
+    tp.add_argument("--val-every", type=int, default=100)
+    tp.add_argument("--d-model", type=int, default=48)
+    tp.add_argument("--n-layers", type=int, default=3)
+    tp.add_argument("--n-heads", type=int, default=4)
+    tp.add_argument("--no-curriculum", action="store_true")
+    tp.add_argument("--max-grad-norm", type=float, default=1.0)
+
+    ep = subs.add_parser("eval-grn", help="Zero-shot eval of neural_grn on held-out gs-datasets")
+    ep.add_argument("--checkpoint", required=True)
+    ep.add_argument("--methods", nargs="+", default=["neural_grn", "lsco", "lasso", "elastic_net"])
+    ep.add_argument("--sizes", nargs="+", default=["N10", "N50", "N100"])
+    ep.add_argument("--snr", default="SNR10")
+    ep.add_argument("--datasets-root", default=None)
+    ep.add_argument("--networks-root", default=None)
+    ep.add_argument("--cache-dir", default=".gs_cache")
+    ep.add_argument("--allow-download", action="store_true")
+    ep.add_argument("--max-datasets", type=int, default=None)
+    ep.add_argument("--json-out", default=None)
+    ep.add_argument("--markdown-out", default=None)
+    ep.add_argument("--include-slow", action="store_true")
+
     args = parser.parse_args()
 
     if not args.command:
@@ -514,6 +544,43 @@ def main() -> None:
         _cmd_methods(args)
     elif args.command == "status":
         _cmd_status(args)
+    elif args.command == "train-grn":
+        from sparselink.mlx_train import train_grn
+
+        train_grn(
+            mode=args.mode,
+            steps=args.steps,
+            checkpoint_dir=args.checkpoint_dir,
+            seed=args.seed,
+            lr=args.lr,
+            weight_decay=args.weight_decay,
+            val_every=args.val_every,
+            d_model=args.d_model,
+            n_layers=args.n_layers,
+            n_heads=args.n_heads,
+            curriculum=not args.no_curriculum,
+            max_grad_norm=args.max_grad_norm,
+        )
+    elif args.command == "eval-grn":
+        from sparselink.mlx_train import eval_main
+
+        argv = ["--checkpoint", args.checkpoint, "--snr", args.snr, "--cache-dir", args.cache_dir]
+        argv += ["--methods", *args.methods, "--sizes", *args.sizes]
+        if args.datasets_root:
+            argv += ["--datasets-root", args.datasets_root]
+        if args.networks_root:
+            argv += ["--networks-root", args.networks_root]
+        if args.allow_download:
+            argv.append("--allow-download")
+        if args.max_datasets is not None:
+            argv += ["--max-datasets", str(args.max_datasets)]
+        if args.json_out:
+            argv += ["--json-out", args.json_out]
+        if args.markdown_out:
+            argv += ["--markdown-out", args.markdown_out]
+        if args.include_slow:
+            argv.append("--include-slow")
+        eval_main(argv)
 
 
 if __name__ == "__main__":

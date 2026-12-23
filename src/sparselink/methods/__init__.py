@@ -12,6 +12,7 @@ from sparselink.methods.granger import GrangerCausality
 from sparselink.methods.lasso import LassoMethod
 from sparselink.methods.lsco import LSCOMethod
 from sparselink.methods.neighborhood import NeighborhoodSelection
+from sparselink.methods.neural_grn import NeuralGRNMethod
 from sparselink.methods.notears import NOTEARSMethod
 from sparselink.methods.pc import PCMethod
 from sparselink.methods.pcmci import PCMCIMethod
@@ -37,6 +38,7 @@ __all__ = [
     "FCIMethod",
     "NOTEARSMethod",
     "DAGGNNMethod",
+    "NeuralGRNMethod",
     "BDeuMethod",
     "BGeMethod",
     "PIDCMethod",
