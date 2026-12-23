@@ -15,6 +15,7 @@ Optional extras:
 ```bash
 pip install sparselink[causal]   # PC, FCI (causal-learn)
 pip install sparselink[deep]     # DAG-GNN (PyTorch)
+pip install sparselink[mlx]      # neural_grn + train-grn / eval-grn (Apple Silicon)
 pip install sparselink[dev]      # pytest, mypy, ruff
 ```
 
@@ -44,6 +45,7 @@ print(result.edge_list[:5])           # [(src, tgt, weight), ...]
 | Causal (time-series) | PCMCI, Granger Causality, Transfer Entropy |
 | Constraint-based | PC, FCI |
 | Continuous optimization | NOTEARS, DAG-GNN |
+| Neural (MLX) | neural_grn |
 | Bayesian | BDeu, BGe |
 
 ```python
@@ -118,6 +120,24 @@ sparselink status
 sparselink show benchmark_results.json
 ```
 
+### Neural GRN training (Apple Silicon)
+
+Train locally on an M-series Mac, then evaluate zero-shot on the held-out Bitbucket `SNR10` slice (`SNR_L = 0.01`). Training uses only the synthetic GeneSPIDER / `scdata` generators.
+
+```bash
+pip install -e ".[mlx]"
+
+# Mixed bulk + single-cell curriculum (N = 10, 50, 100)
+train-grn --mode mixed --steps 3000 --checkpoint-dir runs/neural_grn --val-every 100
+
+# Held-out SNR10 comparison vs LSCO / LASSO / Elastic Net (add --include-slow for CLR + GENIE3)
+eval-grn --checkpoint runs/neural_grn --allow-download --include-slow \
+  --json-out runs/neural_grn/heldout_snr10.json \
+  --markdown-out runs/neural_grn/heldout_snr10.md
+```
+
+The same commands are available as `sparselink train-grn` and `sparselink eval-grn`.
+
 ## Evaluation Metrics
 
 - AUROC, AUPR (threshold-free)
@@ -132,6 +152,7 @@ src/sparselink/
 ├── types.py         # AdjacencyMatrix, EdgeList, InferenceResult
 ├── registry.py      # @registry.register decorator + discovery
 ├── accel.py         # Optional MLX acceleration (Apple Silicon)
+├── mlx_train.py     # train-grn / eval-grn CLI
 ├── methods/         # One module per algorithm
 └── bench/           # Synthetic data, GeneSPIDER generator, held-out loader, metrics, runner, CLI
 ```

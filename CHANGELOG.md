@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Optional `sparselink[mlx]` extra and MLX neural GRN inferer (`neural_grn`) with permutation-equivariant features and axial-attention refinement
+- `train-grn` / `eval-grn` CLIs for local Apple Silicon training on synthetic GeneSPIDER + `scdata` and zero-shot held-out `SNR10` evaluation
 - GeneSPIDER / GeneSNAKE synthetic GRN generator (`random`, `scalefree`, `smallworld`, `smallworld_scalefree`) with IAA-targeted stabilization and exact `SNR_L` bulk simulation
 - Single-cell simulator ported from MATLAB `datastruct.scdata`
 - Held-out Bitbucket `gs-datasets` / `gs-networks` loader (pinned commits) kept separate from training data

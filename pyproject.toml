@@ -19,6 +19,8 @@ dependencies = [
 
 [project.scripts]
 sparselink = "sparselink.tui:main"
+train-grn = "sparselink.mlx_train:train_main"
+eval-grn = "sparselink.mlx_train:eval_main"
 
 [project.optional-dependencies]
 causal = ["causal-learn"]
@@ -26,6 +28,7 @@ dev = ["pytest", "pytest-cov", "mypy", "ruff"]
 test = ["pytest", "pytest-cov"]
 docs = ["sphinx", "sphinx-rtd-theme", "myst-parser"]
 deep = ["torch>=2.0"]
+mlx = ["mlx>=0.20"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/sparselink"]
@@ -34,7 +37,7 @@ packages = ["src/sparselink"]
 strict = true
 
 [[tool.mypy.overrides]]
-module = ["sklearn.*", "scipy.*", "pandas.*", "causallearn.*", "torch.*", "cvxpy", "cvxpy.*"]
+module = ["sklearn.*", "scipy.*", "pandas.*", "causallearn.*", "torch.*", "cvxpy", "cvxpy.*", "mlx", "mlx.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
