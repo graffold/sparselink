@@ -250,6 +250,7 @@ def _cmd_methods(args: argparse.Namespace) -> None:
         "pc": "constraint-based", "fci": "constraint-based",
         "notears": "continuous optimization", "dag_gnn": "deep learning",
         "neural_grn": "deep learning (MLX)",
+        "avici_grn": "AVICI-style 2D transformer (MLX)",
         "bdeu": "bayesian", "bge": "bayesian",
     }
     for m in sorted(list_methods()):
@@ -527,6 +528,43 @@ def main() -> None:
     ep.add_argument("--markdown-out", default=None)
     ep.add_argument("--include-slow", action="store_true")
 
+    tap = subs.add_parser(
+        "train-avici-grn",
+        help="Train AVICI-style 2D GRN transformer on synthetic GeneSPIDER/scdata",
+    )
+    tap.add_argument("--out-dir", "--checkpoint-dir", dest="out_dir", required=True)
+    tap.add_argument("--steps", type=int, default=8000)
+    tap.add_argument("--grad-accum", type=int, default=4)
+    tap.add_argument("--lr", type=float, default=3e-4)
+    tap.add_argument("--min-lr", type=float, default=1e-5)
+    tap.add_argument("--warmup-steps", type=int, default=200)
+    tap.add_argument("--weight-decay", type=float, default=1e-2)
+    tap.add_argument("--grad-clip", type=float, default=1.0)
+    tap.add_argument("--val-every", type=int, default=250)
+    tap.add_argument("--log-every", type=int, default=20)
+    tap.add_argument("--dtype", default="bfloat16", choices=["bfloat16", "float32"])
+    tap.add_argument("--d-model", type=int, default=256)
+    tap.add_argument("--n-layers", type=int, default=6)
+    tap.add_argument("--n-heads", type=int, default=8)
+    tap.add_argument("--d-ff", type=int, default=688)
+    tap.add_argument("--seed", type=int, default=42)
+    tap.add_argument("--val-seed", type=int, default=20261225)
+    tap.add_argument("--num-workers", type=int, default=4)
+
+    bgp = subs.add_parser(
+        "bench-grn", help="Evaluate methods on DREAM4 and/or BEELINE"
+    )
+    bgp.add_argument("--suite", choices=["dream4", "beeline", "both"], default="both")
+    bgp.add_argument("--dream4-root", default=None)
+    bgp.add_argument("--beeline-root", default=None)
+    bgp.add_argument("--dream4-size", type=int, default=None, choices=[10, 100])
+    bgp.add_argument("--methods", nargs="+", default=["lsco", "lasso", "elastic_net"])
+    bgp.add_argument("--checkpoint", default=None)
+    bgp.add_argument("--max-cells", type=int, default=None)
+    bgp.add_argument("--seed", type=int, default=0)
+    bgp.add_argument("--no-ablate-p", action="store_true")
+    bgp.add_argument("--json-out", default=None)
+
     args = parser.parse_args()
 
     if not args.command:
@@ -581,6 +619,49 @@ def main() -> None:
         if args.include_slow:
             argv.append("--include-slow")
         eval_main(argv)
+    elif args.command == "train-avici-grn":
+        from sparselink.avici_grn.train import train_avici_grn
+
+        train_avici_grn(
+            out_dir=args.out_dir,
+            steps=args.steps,
+            grad_accum=args.grad_accum,
+            lr=args.lr,
+            min_lr=args.min_lr,
+            warmup_steps=args.warmup_steps,
+            weight_decay=args.weight_decay,
+            grad_clip=args.grad_clip,
+            val_every=args.val_every,
+            log_every=args.log_every,
+            dtype=args.dtype,
+            d_model=args.d_model,
+            n_layers=args.n_layers,
+            n_heads=args.n_heads,
+            d_ff=args.d_ff,
+            seed=args.seed,
+            val_seed=args.val_seed,
+            num_workers=args.num_workers,
+        )
+    elif args.command == "bench-grn":
+        from sparselink.bench.grn_benchmark import main as bench_grn_main
+
+        argv = ["--suite", args.suite, "--seed", str(args.seed)]
+        argv += ["--methods", *args.methods]
+        if args.dream4_root:
+            argv += ["--dream4-root", args.dream4_root]
+        if args.beeline_root:
+            argv += ["--beeline-root", args.beeline_root]
+        if args.dream4_size is not None:
+            argv += ["--dream4-size", str(args.dream4_size)]
+        if args.checkpoint:
+            argv += ["--checkpoint", args.checkpoint]
+        if args.max_cells is not None:
+            argv += ["--max-cells", str(args.max_cells)]
+        if args.no_ablate_p:
+            argv.append("--no-ablate-p")
+        if args.json_out:
+            argv += ["--json-out", args.json_out]
+        bench_grn_main(argv)
 
 
 if __name__ == "__main__":
