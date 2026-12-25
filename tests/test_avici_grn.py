@@ -175,6 +175,7 @@ class TestRegistryAndCli:
         assert args.steps == 3
         args2 = build_train_parser().parse_args(["--checkpoint-dir", "alt"])
         assert args2.out_dir == "alt"
+        assert args2.data_mix == "v1"
 
     def test_placeholder_model_without_mlx(self) -> None:
         if HAS_MLX:

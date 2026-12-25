@@ -147,6 +147,9 @@ pip install -e ".[mlx]"
 
 train-avici-grn --out-dir runs/avici_grn --steps 8000 --val-every 250
 
+# v2 mix: GeneSPIDER (with P-dropout) + Hill-kinetics ODE/SDE, optional warm start
+train-avici-grn --out-dir runs/avici_grn_v2 --data-mix v2 --init-from runs/avici_grn/best_auroc
+
 # Inference (X is samples x genes; y is optional perturbations)
 python - <<'PY'
 from sparselink import get_method
@@ -156,6 +159,8 @@ PY
 ```
 
 Default scores are `prob_signed = sigmoid(edge_logits) * sign(signed_weights)`. Pass `score="signed_score"` for `sigmoid(edge_logits) * signed_weights`.
+
+Held-out `avici_grn_v2` headline results (`best_combo`, `prob_signed`) are in [`eval_avici_v2/summary.md`](eval_avici_v2/summary.md): DREAM4 Size100 MF `0.778/0.228`, DREAM4 Size100 KO+KD `0.920/0.513`, GeneSPIDER bulk `0.733/0.354` with-P and `0.696/0.282` no-P, BEELINE Synthetic `2.06x` AUPR ratio. Re-run with `python eval_avici_v2/run_all_v2.py --checkpoint-root runs/avici_grn_v2 --dream4-root data/dream4 --beeline-root data/beeline`.
 
 ### DREAM4 and BEELINE
 

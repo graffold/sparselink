@@ -18,6 +18,7 @@ from sparselink.avici_grn.data import (
     AsyncSyntheticStream,
     GRNExample,
     build_fixed_validation_set,
+    build_fixed_validation_set_v2,
 )
 from sparselink.avici_grn.losses import avici_grn_loss
 from sparselink.avici_grn.model import HAS_MLX, AviciGRNModel, count_parameters
@@ -25,6 +26,7 @@ from sparselink.avici_grn.model import HAS_MLX, AviciGRNModel, count_parameters
 __all__ = [
     "cosine_lr",
     "evaluate_validation",
+    "format_val_line",
     "build_train_parser",
     "train_avici_grn",
     "train_main",
@@ -60,12 +62,10 @@ def evaluate_validation(
     model: Any,
     val_examples: list[GRNExample],
 ) -> dict[str, Any]:
-    """Compute exact AUROC and AUPR overall, per regime, and per size."""
+    """Compute AUROC/AUPR macro-averaged across regimes, per regime, and per size."""
     mx, _, _, _ = _require_mlx()
     per_regime: dict[str, list[tuple[float, float]]] = {}
     per_size: dict[str, list[tuple[float, float]]] = {}
-    all_auroc: list[float] = []
-    all_aupr: list[float] = []
     all_w_auroc: list[float] = []
     all_w_aupr: list[float] = []
 
@@ -100,16 +100,10 @@ def evaluate_validation(
         except ValueError:
             w_aupr = 0.0
 
-        all_auroc.append(auroc)
-        all_aupr.append(aupr)
         all_w_auroc.append(w_auroc)
         all_w_aupr.append(w_aupr)
         per_regime.setdefault(ex.regime, []).append((auroc, aupr))
         per_size.setdefault(f"N{n}", []).append((auroc, aupr))
-
-    mean_auroc = float(np.mean(all_auroc)) if all_auroc else 0.5
-    mean_aupr = float(np.mean(all_aupr)) if all_aupr else 0.0
-    combo = 0.5 * (mean_auroc + mean_aupr)
 
     regime_summary = {
         k: {
@@ -126,7 +120,19 @@ def evaluate_validation(
         for k, v in sorted(per_size.items())
     }
 
-    return {
+    mean_auroc = (
+        float(np.mean([v["auroc"] for v in regime_summary.values()]))
+        if regime_summary
+        else 0.5
+    )
+    mean_aupr = (
+        float(np.mean([v["aupr"] for v in regime_summary.values()]))
+        if regime_summary
+        else 0.0
+    )
+    combo = 0.5 * (mean_auroc + mean_aupr)
+
+    out: dict[str, Any] = {
         "mean_auroc": mean_auroc,
         "mean_aupr": mean_aupr,
         "combo": combo,
@@ -135,6 +141,61 @@ def evaluate_validation(
         "per_regime": regime_summary,
         "per_size": size_summary,
     }
+    gs_regs = [v for k, v in regime_summary.items() if k.startswith("gs_")]
+    hill_regs = [v for k, v in regime_summary.items() if k.startswith("hill_")]
+    if gs_regs:
+        out["gs_auroc"] = float(np.mean([v["auroc"] for v in gs_regs]))
+        out["gs_aupr"] = float(np.mean([v["aupr"] for v in gs_regs]))
+    if hill_regs:
+        out["hill_auroc"] = float(np.mean([v["auroc"] for v in hill_regs]))
+        out["hill_aupr"] = float(np.mean([v["aupr"] for v in hill_regs]))
+    return out
+
+
+def format_val_line(
+    step: int,
+    val: dict[str, Any],
+    val_time: float,
+    tags: list[str] | None = None,
+) -> str:
+    """Format a validation log line, including v2 multi-regime metrics when present."""
+    tag_str = f" [{' '.join(tags)}]" if tags else ""
+    per_regime = val["per_regime"]
+    if "gs_auroc" in val and "hill_auroc" in val:
+        needed = (
+            "hill_mf_no_p",
+            "hill_kokd_with_p",
+            "hill_kokd_no_p",
+            "hill_sc_no_p",
+            "gs_bulk_with_p",
+            "gs_bulk_no_p",
+            "gs_sc_with_p",
+            "gs_sc_no_p",
+        )
+        if all(k in per_regime for k in needed):
+            reg_str = (
+                f"GS={val['gs_auroc']:.3f}/{val['gs_aupr']:.3f} "
+                f"HILL={val['hill_auroc']:.3f}/{val['hill_aupr']:.3f} "
+                f"(mf={per_regime['hill_mf_no_p']['aupr']:.3f} "
+                f"kokdP={per_regime['hill_kokd_with_p']['aupr']:.3f} "
+                f"kokd0={per_regime['hill_kokd_no_p']['aupr']:.3f} "
+                f"hsc={per_regime['hill_sc_no_p']['aupr']:.3f} | "
+                f"gsbP={per_regime['gs_bulk_with_p']['aupr']:.3f} "
+                f"gsb0={per_regime['gs_bulk_no_p']['aupr']:.3f} "
+                f"gssP={per_regime['gs_sc_with_p']['aupr']:.3f} "
+                f"gss0={per_regime['gs_sc_no_p']['aupr']:.3f})"
+            )
+        else:
+            reg_str = " ".join(f"{k}={v['aupr']:.3f}" for k, v in per_regime.items())
+            reg_str = f"({reg_str})"
+    else:
+        reg_str = " ".join(f"{k}={v['aupr']:.3f}" for k, v in per_regime.items())
+        reg_str = f"({reg_str})"
+    size_str = " ".join(f"{k}={v['aupr']:.3f}" for k, v in val["per_size"].items())
+    return (
+        f"[val step={step:5d}] combo={val['combo']:.4f} auroc={val['mean_auroc']:.4f} "
+        f"aupr={val['mean_aupr']:.4f} {reg_str} ({size_str}) val_t={val_time:.1f}s{tag_str}"
+    )
 
 
 def _tree_add(mx_utils: Any, a: Any, b: Any) -> Any:
@@ -166,8 +227,12 @@ def train_avici_grn(
     val_seed: int = 20261225,
     num_workers: int = 4,
     val_examples: list[GRNExample] | None = None,
+    data_mix: str = "v1",
+    init_from: str | Path | None = None,
 ) -> Path:
     """Train AviciGRNModel and write best_auroc / best_combo / latest checkpoints."""
+    if data_mix not in {"v1", "v2"}:
+        raise ValueError("data_mix must be 'v1' or 'v2'")
     mx, nn, optim, mx_utils = _require_mlx()
     out_path = Path(out_dir).expanduser()
     out_path.mkdir(parents=True, exist_ok=True)
@@ -184,12 +249,24 @@ def train_avici_grn(
     )
     model = AviciGRNModel(config)
     mx.eval(model.parameters())
+    if init_from is not None:
+        init_dir = Path(init_from).expanduser()
+        weights_file = (
+            init_dir
+            if init_dir.suffix == ".safetensors"
+            else init_dir / "weights.safetensors"
+        )
+        if not weights_file.exists():
+            raise FileNotFoundError(f"Warm-start weights not found: {weights_file}")
+        model.load_weights(str(weights_file))
+        mx.eval(model.parameters())
+        print(f"[init] Warm-started model weights from {weights_file}", flush=True)
     n_params = count_parameters(model)
 
     print(
         f"[init] AviciGRNModel params={n_params:,} ({n_params / 1e6:.2f}M) "
         f"d_model={config.d_model} n_layers={config.n_layers} n_heads={config.n_heads} "
-        f"d_ff={config.d_ff} dtype={config.compute_dtype}",
+        f"d_ff={config.d_ff} dtype={config.compute_dtype} data_mix={data_mix}",
         flush=True,
     )
     (out_path / "run_config.json").write_text(
@@ -199,6 +276,8 @@ def train_avici_grn(
                 "n_params": n_params,
                 "steps": steps,
                 "seed": seed,
+                "data_mix": data_mix,
+                "init_from": None if init_from is None else str(init_from),
             },
             indent=2,
         )
@@ -206,10 +285,14 @@ def train_avici_grn(
 
     if val_examples is None:
         print(
-            "[init] Building fixed 48-example synthetic validation set...", flush=True
+            f"[init] Building fixed synthetic validation set (data_mix={data_mix})...",
+            flush=True,
         )
         t_val_build = time.perf_counter()
-        val_examples = build_fixed_validation_set(seed=val_seed)
+        if data_mix == "v2":
+            val_examples = build_fixed_validation_set_v2(seed=val_seed)
+        else:
+            val_examples = build_fixed_validation_set(seed=val_seed)
         print(
             f"[init] Validation set ready ({len(val_examples)} examples) in "
             f"{time.perf_counter() - t_val_build:.1f}s",
@@ -217,7 +300,10 @@ def train_avici_grn(
         )
 
     stream = AsyncSyntheticStream(
-        seed=seed + 1000, num_workers=num_workers, queue_size=64
+        seed=seed + 1000,
+        num_workers=num_workers,
+        queue_size=64,
+        data_mix=data_mix,
     )
 
     optimizer = optim.AdamW(
@@ -247,11 +333,7 @@ def train_avici_grn(
     }
     with val_metrics_path.open("a") as f:
         f.write(json.dumps(val0_rec) + "\n")
-    print(
-        f"[val step=0] combo={val0['combo']:.4f} auroc={val0['mean_auroc']:.4f} "
-        f"aupr={val0['mean_aupr']:.4f} val_t={val0_rec['val_time_s']:.1f}s",
-        flush=True,
-    )
+    print(format_val_line(0, val0, float(val0_rec["val_time_s"])), flush=True)
 
     t_start = time.perf_counter()
     win_loss: list[float] = []
@@ -422,13 +504,7 @@ def train_avici_grn(
                     )
                     tags.append("BEST_AUPR")
 
-                tag_str = f" [{' '.join(tags)}]" if tags else ""
-                print(
-                    f"[val step={step:5d}] combo={val['combo']:.4f} "
-                    f"auroc={val['mean_auroc']:.4f} aupr={val['mean_aupr']:.4f} "
-                    f"val_t={val_time:.1f}s{tag_str}",
-                    flush=True,
-                )
+                print(format_val_line(step, val, val_time, tags), flush=True)
     finally:
         stream.close()
 
@@ -475,6 +551,13 @@ def build_train_parser() -> argparse.ArgumentParser:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--val-seed", type=int, default=20261225)
     parser.add_argument("--num-workers", type=int, default=4)
+    parser.add_argument("--data-mix", type=str, default="v1", choices=["v1", "v2"])
+    parser.add_argument(
+        "--init-from",
+        type=str,
+        default=None,
+        help="Checkpoint directory to warm-start weights from",
+    )
     return parser
 
 
@@ -499,6 +582,8 @@ def train_main(argv: list[str] | None = None) -> None:
         seed=args.seed,
         val_seed=args.val_seed,
         num_workers=args.num_workers,
+        data_mix=args.data_mix,
+        init_from=args.init_from,
     )
 
 

@@ -550,6 +550,8 @@ def main() -> None:
     tap.add_argument("--seed", type=int, default=42)
     tap.add_argument("--val-seed", type=int, default=20261225)
     tap.add_argument("--num-workers", type=int, default=4)
+    tap.add_argument("--data-mix", choices=["v1", "v2"], default="v1")
+    tap.add_argument("--init-from", default=None)
 
     bgp = subs.add_parser(
         "bench-grn", help="Evaluate methods on DREAM4 and/or BEELINE"
@@ -641,6 +643,8 @@ def main() -> None:
             seed=args.seed,
             val_seed=args.val_seed,
             num_workers=args.num_workers,
+            data_mix=args.data_mix,
+            init_from=args.init_from,
         )
     elif args.command == "bench-grn":
         from sparselink.bench.grn_benchmark import main as bench_grn_main
