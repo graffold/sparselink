@@ -10,8 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - High-IAA NumPy stabilization now restores Hurwitz stability after diagonal IAA stretching and redraws infeasible topologies, so `generate_grn(..., iaa="high")` no longer raises on some small-world draws when `cvxpy` is absent
 - `train-grn` retries rare unstable/non-finite synthetic draws and writes `weights.safetensors` / `config.json` at validation intervals and on completion
+- `train-grn` keeps the best-validation checkpoint instead of overwriting it with final-step weights
+- Held-out size filters match `N10` / `N50` / `N100` as tokens so `--sizes N10` no longer selects `N100`
 
 ### Added
+- AVICI-style raw-matrix 2D alternating-attention GRN transformer (`avici_grn`) with 11-channel features, dual-temperature ranking / focal BCE / signed Huber loss, synthetic bulk + single-cell stream, and `config.json` + `weights.safetensors` checkpoints
+- `train-avici-grn` CLI and registry method `avici_grn` (`P` optional; default `prob_signed` scores)
+- DREAM4 (`InSilico_Size10` / `Size100`) and BEELINE loaders, directed evaluation, AUPR ratio, and `bench-grn` runner with optional `P` ablation
+- `avici_grn` v2 training mix: Hill-kinetics ODE/SDE simulator, `--data-mix v2`, 72-example 8-regime validation, and `--init-from` warm start
 - Optional `sparselink[mlx]` extra and MLX neural GRN inferer (`neural_grn`) with permutation-equivariant features and axial-attention refinement
 - `train-grn` / `eval-grn` CLIs for local Apple Silicon training on synthetic GeneSPIDER + `scdata` and zero-shot held-out `SNR10` evaluation
 - GeneSPIDER / GeneSNAKE synthetic GRN generator (`random`, `scalefree`, `smallworld`, `smallworld_scalefree`) with IAA-targeted stabilization and exact `SNR_L` bulk simulation

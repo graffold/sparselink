@@ -175,8 +175,10 @@ def _infer_snr(name: str, obj: dict[str, Any]) -> tuple[str, float]:
 def _matches_size(text: str, size: str | int | None) -> bool:
     if size is None:
         return True
-    token = f"N{int(str(size).lstrip('Nn'))}"
-    return token in text or f"/{token}/" in text.replace("\\", "/")
+    n = int(str(size).lstrip("Nn"))
+    # Token boundaries so ``N10`` does not match ``N100``.
+    pattern = re.compile(rf"(?:^|[^0-9])N{n}(?:[^0-9]|$)")
+    return bool(pattern.search(text.replace("\\", "/")))
 
 
 def _matches_topology(text: str, topology: str | None) -> bool:

@@ -438,9 +438,12 @@ def train_grn(
         if not checkpoint_saved or not _checkpoint_exists():
             _save_checkpoint()
 
-    save_neural_grn_checkpoint(
-        model, out, config, metrics={"final_loss": last_loss, "steps": steps}
-    )
+    # Keep the best-validation weights. Only record the final loss; do not
+    # overwrite ``weights.safetensors`` with the last training step.
+    with metrics_path.open("a") as handle:
+        handle.write(
+            json.dumps({"final_loss": last_loss, "steps": steps, "best": True}) + "\n"
+        )
     return out
 
 
@@ -466,6 +469,7 @@ def _fit_baseline(name: str, Y: np.ndarray, P: np.ndarray) -> np.ndarray:
         "lasso_cv",
         "ensemble",
         "neural_grn",
+        "avici_grn",
     }:
         result = method.fit(X, y)
     else:

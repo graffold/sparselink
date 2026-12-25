@@ -21,6 +21,8 @@ dependencies = [
 sparselink = "sparselink.tui:main"
 train-grn = "sparselink.mlx_train:train_main"
 eval-grn = "sparselink.mlx_train:eval_main"
+train-avici-grn = "sparselink.avici_grn.train:train_main"
+bench-grn = "sparselink.bench.grn_benchmark:main"
 
 [project.optional-dependencies]
 causal = ["causal-learn"]
@@ -46,7 +48,16 @@ addopts = "--cov=sparselink --cov-report=term-missing --cov-fail-under=80"
 
 [tool.coverage.run]
 source = ["sparselink"]
-omit = ["*/bench/cli.py", "*/bench/run_benchmark.py", "*/tui.py"]
+omit = [
+    "*/bench/cli.py",
+    "*/bench/run_benchmark.py",
+    "*/tui.py",
+    # MLX-only modules are skipped on Linux/CPU CI without a working mlx install.
+    "*/avici_grn/model.py",
+    "*/avici_grn/losses.py",
+    "*/avici_grn/train.py",
+    "*/avici_grn/checkpoint.py",
+]
 
 [tool.coverage.report]
 fail_under = 80

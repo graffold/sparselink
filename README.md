@@ -15,7 +15,7 @@ Optional extras:
 ```bash
 pip install sparselink[causal]   # PC, FCI (causal-learn)
 pip install sparselink[deep]     # DAG-GNN (PyTorch)
-pip install sparselink[mlx]      # neural_grn + train-grn / eval-grn (Apple Silicon)
+pip install sparselink[mlx]      # neural_grn, avici_grn, train-grn / train-avici-grn (Apple Silicon)
 pip install sparselink[dev]      # pytest, mypy, ruff
 ```
 
@@ -45,7 +45,7 @@ print(result.edge_list[:5])           # [(src, tgt, weight), ...]
 | Causal (time-series) | PCMCI, Granger Causality, Transfer Entropy |
 | Constraint-based | PC, FCI |
 | Continuous optimization | NOTEARS, DAG-GNN |
-| Neural (MLX) | neural_grn |
+| Neural (MLX) | neural_grn, avici_grn |
 | Bayesian | BDeu, BGe |
 
 ```python
@@ -138,6 +138,46 @@ eval-grn --checkpoint runs/neural_grn --allow-download --include-slow \
 
 The same commands are available as `sparselink train-grn` and `sparselink eval-grn`.
 
+### AVICI-style raw-matrix transformer (Apple Silicon)
+
+`avici_grn` is a 2D alternating-attention transformer over the raw `(genes x samples)` matrix (11 feature channels). Checkpoints are `config.json` + `weights.safetensors` and load from directories such as `avici_grn_v1/best_auroc`.
+
+```bash
+pip install -e ".[mlx]"
+
+train-avici-grn --out-dir runs/avici_grn --steps 8000 --val-every 250
+
+# v2 mix: GeneSPIDER (with P-dropout) + Hill-kinetics ODE/SDE, optional warm start
+train-avici-grn --out-dir runs/avici_grn_v2 --data-mix v2 --init-from runs/avici_grn/best_auroc
+
+# Inference (X is samples x genes; y is optional perturbations)
+python - <<'PY'
+from sparselink import get_method
+method = get_method("avici_grn")(checkpoint="runs/avici_grn/best_auroc")
+# result = method.fit(X, y)   # or method.fit(X) with P=None
+PY
+```
+
+Default scores are `prob_signed = sigmoid(edge_logits) * sign(signed_weights)`. Pass `score="signed_score"` for `sigmoid(edge_logits) * signed_weights`.
+
+Held-out `avici_grn_v2` headline results (`best_combo`, `prob_signed`) are in [`eval_avici_v2/summary.md`](eval_avici_v2/summary.md): DREAM4 Size100 MF `0.778/0.228`, DREAM4 Size100 KO+KD `0.920/0.513`, GeneSPIDER bulk `0.733/0.354` with-P and `0.696/0.282` no-P, BEELINE Synthetic `2.06x` AUPR ratio. Re-run with `python eval_avici_v2/run_all_v2.py --checkpoint-root runs/avici_grn_v2 --dream4-root data/dream4 --beeline-root data/beeline`.
+
+### DREAM4 and BEELINE
+
+```python
+from sparselink.bench import load_dream4_suite, load_beeline_suite, evaluate_beeline
+
+dream4 = load_dream4_suite("data/dream4", size=10)   # A[target, regulator]
+beeline = load_beeline_suite("data/beeline", max_cells=500, seed=0)
+```
+
+```bash
+bench-grn --suite both --dream4-root data/dream4 --beeline-root data/beeline \
+  --methods lsco lasso elastic_net --json-out runs/grn_bench.json
+```
+
+DREAM4 knockouts use `P = -1.0` and knockdowns use `P = -0.5`. BEELINE reports the standard AUPR ratio (`AUPR / edge_density`) with directed off-diagonal evaluation. `--suite both` runs each method with and without `P` unless `--no-ablate-p` is set.
+
 ## Evaluation Metrics
 
 - AUROC, AUPR (threshold-free)
@@ -153,8 +193,9 @@ src/sparselink/
 ├── registry.py      # @registry.register decorator + discovery
 ├── accel.py         # Optional MLX acceleration (Apple Silicon)
 ├── mlx_train.py     # train-grn / eval-grn CLI
+├── avici_grn/       # Raw-matrix 2D transformer, features, loss, trainer
 ├── methods/         # One module per algorithm
-└── bench/           # Synthetic data, GeneSPIDER generator, held-out loader, metrics, runner, CLI
+└── bench/           # Synthetic data, GeneSPIDER, DREAM4, BEELINE, metrics, runner, CLI
 ```
 
 ## Development
