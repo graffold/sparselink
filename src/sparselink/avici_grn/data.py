@@ -58,6 +58,31 @@ VAL_V2_REGIMES: tuple[str, ...] = (
     "hill_sc_no_p",
 )
 
+# v3 mix: 30% GeneSPIDER (45% P-dropout) + 25% Hill bulk + 15% Hill sc + 30% Hill trajectories
+V3_REGIMES: tuple[str, ...] = (
+    "bulk",
+    "sc_logfc",
+    "sc_counts",
+    "sc_counts_log1p",
+    "hill_mf",
+    "hill_kokd",
+    "hill_sc",
+    "hill_sc_traj",
+)
+V3_REGIME_PROBS: tuple[float, ...] = (
+    0.10,  # gs bulk
+    0.08,  # gs sc_logfc
+    0.06,  # gs sc_counts
+    0.06,  # gs sc_counts_log1p
+    0.13,  # hill_mf (P=None)
+    0.12,  # hill_kokd (50% with P, 50% P=None)
+    0.15,  # hill_sc (P=None)
+    0.30,  # hill_sc_traj (P=None)
+)
+V3_GS_P_DROPOUT = 0.45
+VAL_V3_REGIMES: tuple[str, ...] = VAL_V2_REGIMES + ("hill_sc_traj_no_p",)
+FeatureTransform = str  # "none" | "qnorm"
+
 __all__ = [
     "TOPOLOGIES",
     "IAA_LEVELS",
@@ -67,12 +92,18 @@ __all__ = [
     "V2_REGIME_PROBS",
     "V2_GS_P_DROPOUT",
     "VAL_V2_REGIMES",
+    "V3_REGIMES",
+    "V3_REGIME_PROBS",
+    "V3_GS_P_DROPOUT",
+    "VAL_V3_REGIMES",
     "GRNExample",
     "generate_one_example",
     "generate_one_hill_example",
     "generate_one_example_v2",
+    "generate_one_example_v3",
     "build_fixed_validation_set",
     "build_fixed_validation_set_v2",
+    "build_fixed_validation_set_v3",
     "AsyncSyntheticStream",
 ]
 
@@ -113,6 +144,29 @@ def _sample_n_nodes_v2(rng: np.random.Generator) -> int:
     return 100
 
 
+def _sample_n_nodes_traj(rng: np.random.Generator) -> int:
+    """Developmental trajectory sizes: 70% N in [5, 24], 30% N in [30, 80]."""
+    if float(rng.random()) < 0.70:
+        return int(rng.choice([5, 6, 7, 8, 9, 10, 12, 14, 16, 18, 20, 24]))
+    return int(rng.choice([30, 40, 50, 65, 80]))
+
+
+def _build_features(
+    Y: npt.NDArray[np.floating],
+    P: npt.NDArray[np.floating] | None,
+    feature_transform: str = "none",
+) -> npt.NDArray[np.float32]:
+    if feature_transform == "none":
+        return build_raw_matrix_features(Y, P)
+    if feature_transform == "qnorm":
+        from sparselink.avici_grn.ablations.qnorm_features import (
+            build_qnorm_matrix_features,
+        )
+
+        return build_qnorm_matrix_features(Y, P)
+    raise ValueError("feature_transform must be 'none' or 'qnorm'")
+
+
 def _sample_sparsity(n_nodes: int, rng: np.random.Generator) -> float:
     if n_nodes <= 15:
         return float(rng.uniform(0.15, 0.35))
@@ -142,6 +196,7 @@ def generate_one_example(
     disper: float | None = None,
     drop_p: bool = False,
     regime_label: str | None = None,
+    feature_transform: str = "none",
 ) -> GRNExample:
     """Generate a single finite synthetic GeneSPIDER GRN example (retries up to 25 times)."""
     last_err: Exception | None = None
@@ -221,7 +276,7 @@ def generate_one_example(
             continue
 
         P_in = None if drop_p else P
-        feats = build_raw_matrix_features(Y, P_in)
+        feats = _build_features(Y, P_in, feature_transform)
         if not np.all(np.isfinite(feats)):
             last_err = RuntimeError("non-finite feats")
             continue
@@ -251,6 +306,8 @@ def generate_one_hill_example(
     topology: str | None = None,
     provide_p: bool | None = None,
     regime_label: str | None = None,
+    n_samples: int | None = None,
+    feature_transform: str = "none",
 ) -> GRNExample:
     """Generate a single finite synthetic Hill-kinetics ODE/SDE example."""
     last_err: Exception | None = None
@@ -264,6 +321,7 @@ def generate_one_hill_example(
                 regime=regime,
                 topology=topology,
                 provide_p=provide_p,
+                n_samples=n_samples,
             )
         except (RuntimeError, ValueError, FloatingPointError) as exc:
             last_err = exc
@@ -275,7 +333,7 @@ def generate_one_hill_example(
             last_err = RuntimeError("invalid Hill A")
             continue
 
-        feats = build_raw_matrix_features(Y, P)
+        feats = _build_features(Y, P, feature_transform)
         if not np.all(np.isfinite(feats)):
             last_err = RuntimeError("non-finite Hill feats")
             continue
@@ -295,7 +353,11 @@ def generate_one_hill_example(
     raise RuntimeError(f"Failed to generate Hill example after 25 attempts: {last_err}")
 
 
-def generate_one_example_v2(rng: np.random.Generator) -> GRNExample:
+def generate_one_example_v2(
+    rng: np.random.Generator,
+    *,
+    feature_transform: str = "none",
+) -> GRNExample:
     """Generate one v2 training example: 45% GeneSPIDER (45% P-dropout) + 55% Hill ODE/SDE."""
     n = _sample_n_nodes_v2(rng)
     reg = str(rng.choice(V2_REGIMES, p=V2_REGIME_PROBS))
@@ -304,6 +366,7 @@ def generate_one_example_v2(rng: np.random.Generator) -> GRNExample:
             rng,
             n_nodes=n,
             regime=reg,  # type: ignore[arg-type]
+            feature_transform=feature_transform,
         )
     drop_p = bool(rng.random() < V2_GS_P_DROPOUT)
     return generate_one_example(
@@ -311,6 +374,40 @@ def generate_one_example_v2(rng: np.random.Generator) -> GRNExample:
         n_nodes=n,
         regime=reg,
         drop_p=drop_p,
+        feature_transform=feature_transform,
+    )
+
+
+def generate_one_example_v3(
+    rng: np.random.Generator,
+    *,
+    feature_transform: str = "none",
+) -> GRNExample:
+    """Generate one v3 example: 30% GS + 25% Hill bulk + 15% Hill sc + 30% Hill sc traj."""
+    reg = str(rng.choice(V3_REGIMES, p=V3_REGIME_PROBS))
+    if reg == "hill_sc_traj":
+        n = _sample_n_nodes_traj(rng)
+        return generate_one_hill_example(
+            rng,
+            n_nodes=n,
+            regime="hill_sc_traj",
+            feature_transform=feature_transform,
+        )
+    n = _sample_n_nodes_v2(rng)
+    if reg in ("hill_mf", "hill_kokd", "hill_sc"):
+        return generate_one_hill_example(
+            rng,
+            n_nodes=n,
+            regime=reg,  # type: ignore[arg-type]
+            feature_transform=feature_transform,
+        )
+    drop_p = bool(rng.random() < V3_GS_P_DROPOUT)
+    return generate_one_example(
+        rng,
+        n_nodes=n,
+        regime=reg,
+        drop_p=drop_p,
+        feature_transform=feature_transform,
     )
 
 
@@ -419,6 +516,26 @@ def build_fixed_validation_set_v2(seed: int = 20261226) -> list[GRNExample]:
     return examples
 
 
+def build_fixed_validation_set_v3(seed: int = 20261226) -> list[GRNExample]:
+    """Deterministic 84-example v3 validation set: 72 v2 examples + 12 hill_sc_traj."""
+    examples = build_fixed_validation_set_v2(seed=seed)
+    rng = np.random.default_rng(seed + 777)
+    traj_topos = ("cascade_branch", "toggle_multistable", "oscillator_cycle")
+    for n in (6, 10, 16, 30):
+        for topo in traj_topos:
+            examples.append(
+                generate_one_hill_example(
+                    rng,
+                    n_nodes=n,
+                    regime="hill_sc_traj",
+                    topology=topo,
+                    provide_p=False,
+                    regime_label="hill_sc_traj_no_p",
+                )
+            )
+    return examples
+
+
 class AsyncSyntheticStream:
     """Background multi-threaded producer for synthetic GRN examples."""
 
@@ -428,11 +545,15 @@ class AsyncSyntheticStream:
         num_workers: int = 4,
         queue_size: int = 64,
         data_mix: str = "v1",
+        feature_transform: str = "none",
     ) -> None:
-        if data_mix not in {"v1", "v2"}:
-            raise ValueError("data_mix must be 'v1' or 'v2'")
+        if data_mix not in {"v1", "v2", "v3"}:
+            raise ValueError("data_mix must be 'v1', 'v2', or 'v3'")
+        if feature_transform not in {"none", "qnorm"}:
+            raise ValueError("feature_transform must be 'none' or 'qnorm'")
         self.queue: queue.Queue[GRNExample] = queue.Queue(maxsize=queue_size)
         self.data_mix = data_mix
+        self.feature_transform = feature_transform
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
         ss = np.random.SeedSequence(seed)
@@ -448,9 +569,22 @@ class AsyncSyntheticStream:
             self._threads.append(t)
 
     def _worker(self, rng: np.random.Generator) -> None:
-        gen_fn = (
-            generate_one_example_v2 if self.data_mix == "v2" else generate_one_example
-        )
+        ft = self.feature_transform
+        if self.data_mix == "v3":
+
+            def gen_fn(r: np.random.Generator) -> GRNExample:
+                return generate_one_example_v3(r, feature_transform=ft)
+
+        elif self.data_mix == "v2":
+
+            def gen_fn(r: np.random.Generator) -> GRNExample:
+                return generate_one_example_v2(r, feature_transform=ft)
+
+        else:
+
+            def gen_fn(r: np.random.Generator) -> GRNExample:
+                return generate_one_example(r, feature_transform=ft)
+
         while not self._stop.is_set():
             try:
                 ex = gen_fn(rng)

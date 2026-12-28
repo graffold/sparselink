@@ -162,6 +162,16 @@ Default scores are `prob_signed = sigmoid(edge_logits) * sign(signed_weights)`. 
 
 Held-out `avici_grn_v2` headline results (`best_combo`, `prob_signed`) are in [`eval_avici_v2/summary.md`](eval_avici_v2/summary.md): DREAM4 Size100 MF `0.778/0.228`, DREAM4 Size100 KO+KD `0.920/0.513`, GeneSPIDER bulk `0.733/0.354` with-P and `0.696/0.282` no-P, BEELINE Synthetic `2.06x` AUPR ratio. Re-run with `python eval_avici_v2/run_all_v2.py --checkpoint-root runs/avici_grn_v2 --dream4-root data/dream4 --beeline-root data/beeline`.
 
+```bash
+# v3 mix: GeneSPIDER + Hill bulk/sc + developmental trajectories
+train-avici-grn --out-dir runs/avici_grn_v3 --data-mix v3 --init-from runs/avici_grn_v2/best_combo --lr 1e-4 --steps 2500
+
+# PairwiseGRNModel (18 pairwise channels; --feature-set spike29 for the spike ablation)
+train-pairwise-grn --out-dir runs/pairwise_grn --steps 3000
+```
+
+v3 `best_combo` held-out scores are in [`eval_avici_v3/summary.md`](eval_avici_v3/summary.md): BEELINE overall `0.646/0.442` (1.70x), DREAM4 pooled no-P `0.791/0.409`, DREAM4 KO+KD with-P `0.887/0.587`. The five swarm ablations and `PairwiseGRNModel` are summarized in [`eval_ablations/summary.md`](eval_ablations/summary.md). GeneSPIDER single-cell rows use the `logfc` variant only. The qnorm step-600 numbers are from stored evaluation files; the step-600 checkpoint on the M1 was later overwritten by a separate run.
+
 ### DREAM4 and BEELINE
 
 ```python

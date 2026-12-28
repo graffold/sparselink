@@ -19,6 +19,7 @@ from sparselink.avici_grn.data import (
     GRNExample,
     build_fixed_validation_set,
     build_fixed_validation_set_v2,
+    build_fixed_validation_set_v3,
 )
 from sparselink.avici_grn.losses import avici_grn_loss
 from sparselink.avici_grn.model import HAS_MLX, AviciGRNModel, count_parameters
@@ -179,7 +180,14 @@ def format_val_line(
                 f"(mf={per_regime['hill_mf_no_p']['aupr']:.3f} "
                 f"kokdP={per_regime['hill_kokd_with_p']['aupr']:.3f} "
                 f"kokd0={per_regime['hill_kokd_no_p']['aupr']:.3f} "
-                f"hsc={per_regime['hill_sc_no_p']['aupr']:.3f} | "
+                f"hsc={per_regime['hill_sc_no_p']['aupr']:.3f}"
+                + (
+                    f" htraj={per_regime['hill_sc_traj_no_p']['auroc']:.3f}/"
+                    f"{per_regime['hill_sc_traj_no_p']['aupr']:.3f}"
+                    if "hill_sc_traj_no_p" in per_regime
+                    else ""
+                )
+                + " | "
                 f"gsbP={per_regime['gs_bulk_with_p']['aupr']:.3f} "
                 f"gsb0={per_regime['gs_bulk_no_p']['aupr']:.3f} "
                 f"gssP={per_regime['gs_sc_with_p']['aupr']:.3f} "
@@ -229,10 +237,13 @@ def train_avici_grn(
     val_examples: list[GRNExample] | None = None,
     data_mix: str = "v1",
     init_from: str | Path | None = None,
+    feature_transform: str = "none",
 ) -> Path:
     """Train AviciGRNModel and write best_auroc / best_combo / latest checkpoints."""
-    if data_mix not in {"v1", "v2"}:
-        raise ValueError("data_mix must be 'v1' or 'v2'")
+    if data_mix not in {"v1", "v2", "v3"}:
+        raise ValueError("data_mix must be 'v1', 'v2', or 'v3'")
+    if feature_transform not in {"none", "qnorm"}:
+        raise ValueError("feature_transform must be 'none' or 'qnorm'")
     mx, nn, optim, mx_utils = _require_mlx()
     out_path = Path(out_dir).expanduser()
     out_path.mkdir(parents=True, exist_ok=True)
@@ -277,6 +288,7 @@ def train_avici_grn(
                 "steps": steps,
                 "seed": seed,
                 "data_mix": data_mix,
+                "feature_transform": feature_transform,
                 "init_from": None if init_from is None else str(init_from),
             },
             indent=2,
@@ -289,7 +301,9 @@ def train_avici_grn(
             flush=True,
         )
         t_val_build = time.perf_counter()
-        if data_mix == "v2":
+        if data_mix == "v3":
+            val_examples = build_fixed_validation_set_v3(seed=val_seed)
+        elif data_mix == "v2":
             val_examples = build_fixed_validation_set_v2(seed=val_seed)
         else:
             val_examples = build_fixed_validation_set(seed=val_seed)
@@ -304,6 +318,7 @@ def train_avici_grn(
         num_workers=num_workers,
         queue_size=64,
         data_mix=data_mix,
+        feature_transform=feature_transform,
     )
 
     optimizer = optim.AdamW(
@@ -551,7 +566,16 @@ def build_train_parser() -> argparse.ArgumentParser:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--val-seed", type=int, default=20261225)
     parser.add_argument("--num-workers", type=int, default=4)
-    parser.add_argument("--data-mix", type=str, default="v1", choices=["v1", "v2"])
+    parser.add_argument(
+        "--data-mix", type=str, default="v1", choices=["v1", "v2", "v3"]
+    )
+    parser.add_argument(
+        "--feature-transform",
+        type=str,
+        default="none",
+        choices=["none", "qnorm"],
+        help="Optional input transform. qnorm applies a per-gene inverse-normal map.",
+    )
     parser.add_argument(
         "--init-from",
         type=str,
@@ -584,6 +608,7 @@ def train_main(argv: list[str] | None = None) -> None:
         num_workers=args.num_workers,
         data_mix=args.data_mix,
         init_from=args.init_from,
+        feature_transform=args.feature_transform,
     )
 
 

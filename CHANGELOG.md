@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `train-avici-grn` CLI and registry method `avici_grn` (`P` optional; default `prob_signed` scores)
 - DREAM4 (`InSilico_Size10` / `Size100`) and BEELINE loaders, directed evaluation, AUPR ratio, and `bench-grn` runner with optional `P` ablation
 - `avici_grn` v2 training mix: Hill-kinetics ODE/SDE simulator, `--data-mix v2`, 72-example 8-regime validation, and `--init-from` warm start
+- `avici_grn` v3 mix (`--data-mix v3`) with `hill_sc_traj` developmental trajectories and an 84-example validation set; `--data-mix` still defaults to `v1`
+- `PairwiseGRNModel` with 18-channel pairwise features, `edge_priors.py`, and `train-pairwise-grn`
+- Swarm ablation utilities under `sparselink.avici_grn.ablations` (qnorm, spike channels, richer single-cell simulator, residual edge head, distillation helpers)
 - Optional `sparselink[mlx]` extra and MLX neural GRN inferer (`neural_grn`) with permutation-equivariant features and axial-attention refinement
 - `train-grn` / `eval-grn` CLIs for local Apple Silicon training on synthetic GeneSPIDER + `scdata` and zero-shot held-out `SNR10` evaluation
 - GeneSPIDER / GeneSNAKE synthetic GRN generator (`random`, `scalefree`, `smallworld`, `smallworld_scalefree`) with IAA-targeted stabilization and exact `SNR_L` bulk simulation
