@@ -1,5 +1,6 @@
 """Built-in inference methods."""
 
+from sparselink.methods.avici_grn import AviciGRNMethod
 from sparselink.methods.bayesian import BDeuMethod, BGeMethod
 from sparselink.methods.clr import CLRMethod
 from sparselink.methods.correlation import PartialCorrelation
@@ -39,6 +40,7 @@ __all__ = [
     "NOTEARSMethod",
     "DAGGNNMethod",
     "NeuralGRNMethod",
+    "AviciGRNMethod",
     "BDeuMethod",
     "BGeMethod",
     "PIDCMethod",

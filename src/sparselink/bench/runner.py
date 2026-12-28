@@ -15,7 +15,16 @@ from sparselink.registry import get_method
 
 # Methods whose ``fit(X, y)`` uses the perturbation / target matrix.
 PERTURBATION_AWARE_METHODS = frozenset(
-    {"lsco", "lasso", "elastic_net", "ridge", "lasso_cv", "ensemble", "neural_grn"}
+    {
+        "lsco",
+        "lasso",
+        "elastic_net",
+        "ridge",
+        "lasso_cv",
+        "ensemble",
+        "neural_grn",
+        "avici_grn",
+    }
 )
 
 
